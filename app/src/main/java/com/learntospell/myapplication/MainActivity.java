@@ -1,64 +1,81 @@
 package com.learntospell.myapplication;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.CountDownTimer;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.ListView;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
+import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 
 public class MainActivity extends AppCompatActivity {
 
+    //Hint
+    private Button btnHint;
+    private TextView textHint;
+    private HintManager hintManager;
+    private boolean hintSudahDibuka = false;
+
     private HashMap<String, String> kamusEasy, kamusMedium, kamusDifficult, kamus;
     private ArrayList<String> kataEasy, kataMedium, kataDifficult, kata;
-    int JUMLAH_OPSI=5;
+    private HashMap<String, QuestionWord> infoSoalOnline = new HashMap<>();
+
+    int JUMLAH_OPSI = 5;
+    int JUMLAH_SOAL = 15;
+    private int soalKe = 0;
+
     private RecyclerView rvOpsi;
     private OpsiAdapter adapter;
-    private TextView textHasil;
+    private TextView textHasil, textSkor, textWaktu, textSoal;
+    private RadioGroup radioGroupLevel;
+    private RadioButton radioEasy, radioMedium, radioDifficult;
+    private Button tombolBerikutnya;
+
+    // UI Loading, Offline, dan Panel Penjelasan
+    private LinearLayout layoutOfflineBanner, panelPenjelasan;
+    private ConstraintLayout layoutGame;
+    private TextView textOfflineInfo, textLoadingProgres, textPenjelasanKata, textContoh;
+    private Button btnCobaOnline;
+
     private String soal;
     private ArrayList<String> opsiJawaban;
-    private static final String TAG_LC = "Lifecycle";
-    private TextView textSkor;
     private int skorBenar = 0;
     private int skorSalah = 0;
 
+    private static final String TAG_LC = "Lifecycle";
     private static final String TAG_TIMER = "Timer";
     private static final long DURASI_SOAL = 15000;
 
-    private TextView textWaktu;
-    private RadioGroup radioGroupLevel;
     private CountDownTimer timer;
     private long sisaMs = DURASI_SOAL;
     private boolean sudahDijawab = false;
+
     private static final String KEY_SKOR_BENAR = "skor_benar";
     private static final String KEY_SKOR_SALAH = "skor_salah";
     private static final String KEY_SOAL = "soal";
     private static final String KEY_OPSI = "opsi";
     private static final String KEY_SISA_MS = "sisa_ms";
     private static final String KEY_LEVEL = "level";
+    private boolean modeOffline = false;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    // Simpan hasil persiapan soal di field static agar putar layar tidak mengulang request
+    private QuestionPool pembentukSoal;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,23 +83,48 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         Log.d(TAG_LC, "onCreate, savedInstanceState " + (savedInstanceState == null ? "null" : "ada"));
 
-
-        // pilihLevel(radioGroupLevel.getCheckedRadioButtonId());
-
-
+        textSoal = findViewById(R.id.vocab);
         textHasil = findViewById(R.id.hasil);
+        textSkor = findViewById(R.id.skor);
+        textWaktu = findViewById(R.id.waktu);
         rvOpsi = findViewById(R.id.opsi);
-        rvOpsi.setLayoutManager(new LinearLayoutManager(this));
+        radioGroupLevel = findViewById(R.id.radioGroupLevel);
+        radioEasy = findViewById(R.id.radioEasy);
+        radioMedium = findViewById(R.id.radioMedium);
+        radioDifficult = findViewById(R.id.radioDifficult);
+        tombolBerikutnya = findViewById(R.id.tombolBerikutnya);
 
+        layoutOfflineBanner = findViewById(R.id.layoutOfflineBanner);
+        textOfflineInfo = findViewById(R.id.textOfflineInfo);
+        btnCobaOnline = findViewById(R.id.btnCobaOnline);
+        layoutGame = findViewById(R.id.layoutGame);
+
+        panelPenjelasan = findViewById(R.id.panelPenjelasan);
+        textPenjelasanKata = findViewById(R.id.textPenjelasanKata);
+        textContoh = findViewById(R.id.textContoh);
+
+        btnHint = findViewById(R.id.btnHint);
+        textHint = findViewById(R.id.textHint);
+        hintManager = new HintManager(this);
+
+        btnHint.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                bukaHint();
+            }
+        });
+
+        rvOpsi.setLayoutManager(new LinearLayoutManager(this));
         adapter = new OpsiAdapter(new OpsiAdapter.OnOpsiClickListener() {
             @Override
             public void onOpsiClick(int position) {
-                periksaJawaban(position);
-                Log.d("VocabQuiz", "Opsi diklik: posisi " + position);
+                if (!sudahDijawab) {
+                    periksaJawaban(position);
+                }
             }
         });
         rvOpsi.setAdapter(adapter);
-        Button tombolBerikutnya = findViewById(R.id.tombolBerikutnya);
+
         tombolBerikutnya.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -90,9 +132,18 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        btnCobaOnline.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LoadingActivity.cacheKelompokOnline = null;
+                LoadingActivity.cacheModeOffline = false;
+                startActivity(new Intent(MainActivity.this, LoadingActivity.class));
+                finish();
+            }
+        });
+
         kamus = new HashMap<>();
         kata = new ArrayList<>();
-
         kamusEasy = new HashMap<>();
         kataEasy = new ArrayList<>();
         kamusMedium = new HashMap<>();
@@ -103,83 +154,202 @@ public class MainActivity extends AppCompatActivity {
         readFromFile(R.raw.vocab_easy, kamusEasy, kataEasy);
         readFromFile(R.raw.vocab_medium, kamusMedium, kataMedium);
         readFromFile(R.raw.vocab_difficult, kamusDifficult, kataDifficult);
-        kamus = kamusEasy;
-        kata = kataEasy;
-        textSkor = findViewById(R.id.skor);
-        updateSkor();
-        textWaktu = findViewById(R.id.waktu);
-
-        radioGroupLevel = findViewById(R.id.radioGroupLevel);
-
 
         radioGroupLevel.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(RadioGroup group, int checkedId) {
                 pilihLevel(checkedId);
-                letsPlay();
+                mulaiSesiBaru();
             }
         });
-
-        if (savedInstanceState != null)
-            Log.d(TAG_LC, "onCreate, Grouplevel " + savedInstanceState.getInt(KEY_LEVEL));
-
 
         if (savedInstanceState != null) {
             skorBenar = savedInstanceState.getInt(KEY_SKOR_BENAR);
             skorSalah = savedInstanceState.getInt(KEY_SKOR_SALAH);
             radioGroupLevel.check(savedInstanceState.getInt(KEY_LEVEL));
             updateSkor();
-
         }
 
+        if (!LoadingActivity.cacheModeOffline
+                && LoadingActivity.cacheKelompokOnline != null
+                && !LoadingActivity.cacheKelompokOnline.isEmpty()) {
+            masukModeOnline(savedInstanceState != null);
+        } else {
+            String pesan = LoadingActivity.pesanOffline.isEmpty()
+                    ? "Mode offline: memakai data bawaan."
+                    : LoadingActivity.pesanOffline;
+            masukModeOffline(pesan, savedInstanceState != null);
+        }
+    }
 
+    private void masukModeOnline(boolean dariRotasi) {
+        modeOffline = false;
+        layoutOfflineBanner.setVisibility(View.GONE);
+        textSkor.setVisibility(View.VISIBLE);
+        textWaktu.setVisibility(View.VISIBLE);
+        layoutGame.setVisibility(View.VISIBLE);
+        radioGroupLevel.setVisibility(View.VISIBLE);
+        tombolBerikutnya.setVisibility(View.VISIBLE);
 
-        letsPlay();
+        radioEasy.setText("Noun");
+        radioEasy.setVisibility(LoadingActivity.cacheKelompokOnline.containsKey("noun") ? View.VISIBLE : View.GONE);
+
+        radioMedium.setText("Verb");
+        radioMedium.setVisibility(LoadingActivity.cacheKelompokOnline.containsKey("verb") ? View.VISIBLE : View.GONE);
+
+        radioDifficult.setText("Adjective");
+        radioDifficult.setVisibility(LoadingActivity.cacheKelompokOnline.containsKey("adjective") ? View.VISIBLE : View.GONE);
+
+        if (!dariRotasi) {
+            if (LoadingActivity.cacheKelompokOnline.containsKey("noun")) {
+                radioEasy.setChecked(true);
+            } else if (LoadingActivity.cacheKelompokOnline.containsKey("verb")) {
+                radioMedium.setChecked(true);
+            } else if (LoadingActivity.cacheKelompokOnline.containsKey("adjective")) {
+                radioDifficult.setChecked(true);
+            }
+        }
+
+        pilihLevel(radioGroupLevel.getCheckedRadioButtonId());
+        mulaiSesiBaru();
+    }
+
+    private void masukModeOffline(String pesan, boolean dariRotasi) {
+        modeOffline = true;
+        layoutOfflineBanner.setVisibility(View.VISIBLE);
+        textOfflineInfo.setText(pesan);
+        panelPenjelasan.setVisibility(View.GONE);
+
+        textSkor.setVisibility(View.VISIBLE);
+        textWaktu.setVisibility(View.VISIBLE);
+        layoutGame.setVisibility(View.VISIBLE);
+        radioGroupLevel.setVisibility(View.VISIBLE);
+        tombolBerikutnya.setVisibility(View.VISIBLE);
+
+        radioEasy.setVisibility(View.VISIBLE);
+        radioEasy.setText("Easy");
+        radioMedium.setVisibility(View.VISIBLE);
+        radioMedium.setText("Medium");
+        radioDifficult.setVisibility(View.VISIBLE);
+        radioDifficult.setText("Difficult");
+
+        if (!dariRotasi) {
+            radioEasy.setChecked(true);
+        }
+
+        pilihLevel(radioGroupLevel.getCheckedRadioButtonId());
+        mulaiSesiBaru();
     }
 
     private void pilihLevel(int checkedId) {
-        if (checkedId == R.id.radioEasy) {
-            kamus = kamusEasy;
-            kata = kataEasy;
-        } else if (checkedId == R.id.radioMedium) {
-            kamus = kamusMedium;
-            kata = kataMedium;
-        } else if (checkedId == R.id.radioDifficult) {
-            kamus = kamusDifficult;
-            kata = kataDifficult;
+        if (modeOffline) {
+            if (checkedId == R.id.radioEasy) {
+                kamus = kamusEasy;
+                kata = kataEasy;
+            } else if (checkedId == R.id.radioMedium) {
+                kamus = kamusMedium;
+                kata = kataMedium;
+            } else if (checkedId == R.id.radioDifficult) {
+                kamus = kamusDifficult;
+                kata = kataDifficult;
+            }
+        } else if (LoadingActivity.cacheKelompokOnline != null) {
+            String jenis = "noun";
+            if (checkedId == R.id.radioMedium) jenis = "verb";
+            else if (checkedId == R.id.radioDifficult) jenis = "adjective";
+
+            List<QuestionWord> daftar = LoadingActivity.cacheKelompokOnline.get(jenis);
+            kamus = new HashMap<>();
+            kata = new ArrayList<>();
+            infoSoalOnline = new HashMap<>();
+
+            if (daftar != null) {
+                for (QuestionWord qw : daftar) {
+                    kamus.put(qw.word, qw.definition);
+                    kata.add(qw.word);
+                    infoSoalOnline.put(qw.word, qw);
+                }
+            }
         }
 
+        JUMLAH_SOAL = Math.min(15, kata.size());
+    }
+
+    private String kodeLevel() {
+        int id = radioGroupLevel.getCheckedRadioButtonId();
+        if (modeOffline) {
+            if (id == R.id.radioEasy) return "Easy";
+            if (id == R.id.radioMedium) return "Medium";
+            return "Difficult";
+        } else {
+            if (id == R.id.radioEasy) return "Noun";
+            if (id == R.id.radioMedium) return "Verb";
+            return "Adjective";
+        }
+    }
+
+    private void mulaiSesiBaru() {
+        soalKe = 0;
+        skorBenar = 0;
+        skorSalah = 0;
+        hintManager.resetSesi();
+        letsPlay();
+    }
+
+    private void selesaiSesi() {
+        hentikanTimer();
+        sudahDijawab = true;
+        Intent intent = new Intent(this, RingkasanHasil.class);
+        intent.putExtra("JUMLAH_BENAR", skorBenar);
+        intent.putExtra("JUMLAH_SALAH", skorSalah);
+        intent.putExtra("JUMLAH_SOAL", JUMLAH_SOAL);
+        intent.putExtra("LEVEL", kodeLevel());
+        startActivity(intent);
+
+        mulaiSesiBaru();
     }
 
     private void letsPlay() {
-        opsiJawaban = new ArrayList<>();
-        soal = null;
-        textHasil.setText("");
-
-
-        ArrayList<String> acak = new ArrayList<>(kata);
-        Collections.shuffle(acak);
-        soal= acak.get(0);
-
-        for (int i = 0; i < JUMLAH_OPSI; i++) {
-            opsiJawaban.add(kamus.get(acak.get(i)));
+        if (kata == null || kata.isEmpty()) {
+            hentikanTimer();
+            textSoal.setText("-");
+            textHasil.setText("Kategori ini belum punya kata. Pilih kategori lain");
+            adapter.setOpsi(new ArrayList<>(), -1);
+            return;
         }
-        Collections.shuffle(opsiJawaban);
 
-        TextView textSoal = findViewById(R.id.vocab);
-        textSoal.setText(soal);
-        // adapter.setOpsi(opsiJawaban);
-        textHasil.setText("");
-        adapter.setOpsi(opsiJawaban, opsiJawaban.indexOf(kamus.get(soal)));
+        if (soalKe < JUMLAH_SOAL) {
+            sudahDijawab = false;
+            opsiJawaban = new ArrayList<>();
+            soal = null;
+            textHasil.setText("");
+            panelPenjelasan.setVisibility(View.GONE);
 
-        sisaMs = DURASI_SOAL;
-        mulaiTimer(sisaMs);
+            ArrayList<String> acak = new ArrayList<>(kata);
+            Collections.shuffle(acak);
+            soal = acak.get(0);
 
+            int jumlahOpsiTampil = Math.min(JUMLAH_OPSI, acak.size());
+            for (int i = 0; i < jumlahOpsiTampil; i++) {
+                opsiJawaban.add(kamus.get(acak.get(i)));
+            }
+            Collections.shuffle(opsiJawaban);
 
+            soalKe++;
+            updateSkor();
+
+            textSoal.setText(soal);
+            adapter.setOpsi(opsiJawaban, opsiJawaban.indexOf(kamus.get(soal)));
+
+            sisaMs = DURASI_SOAL;
+            mulaiTimer(sisaMs);
+        } else {
+            selesaiSesi();
+        }
     }
 
-
     private void periksaJawaban(int position) {
+        sudahDijawab = true;
         hentikanTimer();
         adapter.tandaiJawaban(position);
         String benar = kamus.get(soal);
@@ -192,6 +362,71 @@ public class MainActivity extends AppCompatActivity {
             textHasil.setText("Salah. Jawaban benar: " + benar);
         }
         updateSkor();
+        tampilkanPanelPenjelasan();
+    }
+
+    private void bukaHint() {
+        if (sudahDijawab || hintSudahDibuka) return;
+
+        String teks = HintManager.buatTeksHint(infoSoalOnline.get(soal));
+        if (teks == null) {
+            textHint.setText("Hint tidak tersedia untuk soal ini.");
+            textHint.setVisibility(View.VISIBLE);
+            return; // jatah tidak dikurangi
+        }
+
+        if (hintManager.pakaiHint()) {
+            hintSudahDibuka = true;
+            textHint.setText(teks);
+            textHint.setVisibility(View.VISIBLE);
+        }
+        perbaruiTombolHint();
+    }
+
+    private void perbaruiTombolHint() {
+        if (modeOffline) {
+            btnHint.setVisibility(View.GONE);
+            return;
+        }
+        btnHint.setVisibility(View.VISIBLE);
+        btnHint.setText("Hint (" + hintManager.getSisaHint() + ")");
+        btnHint.setEnabled(!sudahDijawab && !hintSudahDibuka && hintManager.getSisaHint() > 0);
+    }
+
+    private void waktuHabis() {
+        sudahDijawab = true;
+        skorSalah++;
+        updateSkor();
+        adapter.tandaiWaktuHabis();
+        textHasil.setText("Waktu habis. Jawaban benar: " + kamus.get(soal));
+        tampilkanPanelPenjelasan();
+    }
+
+    private void tampilkanPanelPenjelasan() {
+        if (modeOffline) {
+            panelPenjelasan.setVisibility(View.GONE);
+            hintSudahDibuka = false;
+            textHint.setVisibility(View.GONE);
+            perbaruiTombolHint();
+            return;
+        }
+
+        QuestionWord qw = infoSoalOnline.get(soal);
+        if (qw != null) {
+            panelPenjelasan.setVisibility(View.VISIBLE);
+            textPenjelasanKata.setText(qw.word + " (" + qw.partOfSpeech + ")");
+
+            if (qw.example != null && !qw.example.trim().isEmpty()) {
+                textContoh.setVisibility(View.VISIBLE);
+                textContoh.setText("Contoh: \"" + qw.example + "\"");
+            } else {
+                textContoh.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    public QuestionWord getQuestionWordSaatIni() {
+        return infoSoalOnline.get(soal);
     }
 
     private void readFromFile(int resourceId, HashMap<String, String> kamus, ArrayList<String> kata) {
@@ -207,7 +442,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateSkor() {
-        textSkor.setText("Benar: " + skorBenar + "  Salah: " + skorSalah);
+        textSkor.setText("Soal: " + soalKe + "/" + JUMLAH_SOAL + "  Benar: " + skorBenar + "  Salah: " + skorSalah);
     }
 
     private void mulaiTimer(long durasi) {
@@ -237,13 +472,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void waktuHabis() {
-        skorSalah++;
-        updateSkor();
-        adapter.tandaiWaktuHabis();
-        textHasil.setText("Waktu habis. Jawaban benar: " + kamus.get(soal));
-    }
-
     @Override
     protected void onStart() {
         super.onStart();
@@ -259,8 +487,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        Log.d(TAG_LC, "onResume");
-        if (!sudahDijawab && sisaMs > 0) {
+        if (!sudahDijawab && sisaMs > 0 && layoutGame.getVisibility() == View.VISIBLE) {
             mulaiTimer(sisaMs);
         }
     }
@@ -268,21 +495,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        Log.d(TAG_LC, "onPause");
         hentikanTimer();
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        Log.d(TAG_LC, "onStop");
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        Log.d(TAG_LC, "onDestroy, isFinishing=" + isFinishing()
-                + ", isChangingConfigurations=" + isChangingConfigurations());
     }
 
     @Override
@@ -290,13 +508,9 @@ public class MainActivity extends AppCompatActivity {
         super.onSaveInstanceState(outState);
         outState.putInt(KEY_SKOR_BENAR, skorBenar);
         outState.putInt(KEY_SKOR_SALAH, skorSalah);
-
         outState.putString(KEY_SOAL, soal);
         outState.putStringArrayList(KEY_OPSI, opsiJawaban);
         outState.putLong(KEY_SISA_MS, sisaMs);
-        outState.putInt(KEY_LEVEL, radioGroupLevel.getCheckedRadioButtonId() );
-        Log.d(TAG_LC, "onSaveInstanceState, skor=" + skorBenar + "/" + skorSalah
-        + radioGroupLevel.getCheckedRadioButtonId());
+        outState.putInt(KEY_LEVEL, radioGroupLevel.getCheckedRadioButtonId());
     }
-
 }
